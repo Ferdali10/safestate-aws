@@ -1,13 +1,13 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "safestate-aws"
 version = "0.1.0"
 description = "Mission-aware governance core for autonomous AWS agents"
 requires-python = ">=3.10"
 dependencies = []
-
-[build-system]
-requires = ["setuptools>=64"]
-build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
 package-dir = {"" = "core", "adapters" = "adapters"}

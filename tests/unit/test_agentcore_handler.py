@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from adapters.aws.handler import LambdaHandler, TrustedRequestContext
+from safestate_core.approvals import ApprovalCredential
 from safestate_core.execution import GatewayResult
 from safestate_core.models import Decision, DecisionStatus
 
@@ -216,3 +217,40 @@ def test_old_nested_input_shape_is_not_treated_as_gateway_contract():
     assert result["decision"] == "BLOCK"
     assert gateway.requests == []
     assert len(decisions.payloads) == 1
+
+
+def test_adapter_never_serializes_approval_credential_even_when_gateway_exposes_it():
+    """Regression for F3: even if a misconfigured gateway places a real
+    ApprovalCredential in GatewayResult.approval, the adapter must not
+    serialize the secret token into the Lambda response."""
+    secret_marker = "SECRET_TOKEN_MUST_NEVER_APPEAR_IN_RESPONSE"
+    credential = ApprovalCredential(
+        approval_id="approval-visible-id",
+        token=secret_marker,
+        expires_at=NOW,
+    )
+
+    class CredentialLeakingGateway:
+        def __init__(self):
+            self.requests = []
+
+        def submit(self, request):
+            self.requests.append(request)
+            return GatewayResult(
+                outcome="APPROVAL_REQUIRED",
+                decision=decision(request.request_id, DecisionStatus.REQUIRE_APPROVAL),
+                approval=credential,
+                approval_id=credential.approval_id,
+                error_code=None,
+            )
+
+    handler, _, _, _ = make_handler(gateway=CredentialLeakingGateway())
+    result = handler(flat_event(), make_context())
+
+    serialized = repr(result)
+    assert "approval" not in result, "response must not contain an 'approval' key"
+    assert "token" not in result, "response must not contain a 'token' key"
+    assert secret_marker not in serialized, "secret token must not appear anywhere in the response"
+    assert "credential" not in {k.lower() for k in result}, "no credential key in response"
+    assert result["approval_id"] == "approval-visible-id", "non-secret approval_id should be present"
+    assert result["decision"] == "REQUIRE_APPROVAL"
